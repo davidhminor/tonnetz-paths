@@ -29,6 +29,9 @@ svg.drawing{touch-action:none;cursor:crosshair}
 #loop{width:auto;display:inline-block;vertical-align:middle}
 section{border-block:1px solid #344963;padding:12px 0;margin-top:14px}
 #hint{min-height:24px;margin:8px auto}
+#title{width:min(220px,80%);margin:0;padding:10px 14px;border:1px solid #7292aa;border-radius:10px;background:#182d43;color:inherit;font:inherit}
+#file{display:none}
+#notice{color:#b9d6e6;font-size:14px;overflow-wrap:anywhere}
 </style>
 <body><h1>Tonnetz Paths</h1>
 <p id="hint"></p>
@@ -46,10 +49,17 @@ section{border-block:1px solid #344963;padding:12px 0;margin-top:14px}
 <button id="run">▶ Play path</button><label><input type="checkbox" id="loop"> Loop</label>
 <label><input type="range" id="tempo" min="40" max="180" value="80"> <span id="speed">80</span> BPM</label>
 <button id="undo">Undo</button><button id="clear">Clear</button>
-</div></section>
+</div>
+<div class="viz-controls">
+<input id="title" aria-label="Composition title" maxlength="80" placeholder="Untitled path">
+<button id="save">Save file</button><button id="open">Open file</button>
+<input id="file" type="file" accept=".json,application/json">
+</div>
+<div id="notice" role="status">Save a copy to your device before closing or reloading.</div>
+</section>
 <div class="viz-controls"><select id="pick" aria-label="Choose a chord"></select><button id="play">▶ Play chord</button><button id="append">+ Add to path</button></div>
 <label>Volume <input type="range" id="volume" value="45" min="0" max="100"></label>
-<p>Each chord lasts one beat. Your path stays here until you close or reload this page.</p>
+<p>Each chord lasts one beat. Files contain your path, tempo and loop setting.</p>
 <script>
 (()=>{
 const root=document.getElementById('tn12'),svg=root.querySelector('svg'),buttons=[...root.querySelectorAll('.btn')],slider=root.querySelector('input')
@@ -120,6 +130,65 @@ svg.onclick=e=>{
 const get=id=>document.getElementById(id)
 const route=[],pen=get('pen'),steps=get('steps'),run=get('run'),tempo=get('tempo')
 let drawing=true,timer=null,current=-1,pointer=null,previous=null,prevCell=''
+const titleInput=get('title'),fileInput=get('file'),notice=get('notice')
+const maxSteps=10000
+function composition(){
+ return {format:'tonnetz-paths',version:1,title:titleInput.value.trim(),tempo:+tempo.value,loop:get('loop').checked,route}
+}
+get('save').onclick=()=>{
+ const data=composition()
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
+ const link=document.createElement('a')
+ link.href=url
+ link.download=(data.title.replace(/[^\p{L}\p{N} _-]/gu,'_')||'Untitled path')+'.tonnetz.json'
+ document.body.append(link)
+ link.click()
+ link.remove()
+ setTimeout(()=>URL.revokeObjectURL(url),60000)
+ notice.textContent='Download requested. Check your downloads for '+link.download
+}
+function validStep(step){
+ if(!step||typeof step!=='object')return false
+ const {x,y,k}=step
+ return [x,y].every(n=>Number.isInteger(n)&&Math.abs(n)<=9)&&
+   Number.isInteger(k)&&k>=0&&k<24&&key(x,y)===Math.floor(k/2)
+}
+function validComposition(data){
+ return data?.format==='tonnetz-paths'&&data.version===1&&
+   typeof data.title==='string'&&data.title.length<=80&&
+   Number.isInteger(data.tempo)&&data.tempo>=40&&data.tempo<=180&&
+   typeof data.loop==='boolean'&&Array.isArray(data.route)&&
+   data.route.length>0&&data.route.length<=maxSteps&&data.route.every(validStep)
+}
+get('open').onclick=()=>fileInput.click()
+fileInput.onchange=async()=>{
+ const file=fileInput.files[0]
+ if(!file)return
+ fileInput.value=''
+ let data
+ try{
+  if(file.size>1000000)throw Error()
+  data=JSON.parse(await file.text())
+  if(!validComposition(data))throw Error()
+ }catch{
+  notice.textContent='Cannot open this file. Choose a valid Tonnetz Paths JSON file under 1 MB. Your path is unchanged.'
+  return
+ }
+ if(route.length&&!confirm('Replace the current path? Cancel to save a copy first.'))return
+ stop()
+ route.length=0
+ for(const {x,y,k} of data.route)route.push({x,y,k})
+ titleInput.value=data.title
+ tempo.value=data.tempo
+ tempo.oninput()
+ get('loop').checked=data.loop
+ mode=0
+ current=0
+ chord=triangles.findIndex(t=>id(t)===route[0].k)
+ list()
+ draw()
+ notice.textContent='Opened '+file.name+'. Press Play path to listen.'
+}
 function list(){
  steps.replaceChildren()
  if(!route.length)steps.textContent='Your chords will appear here.'
@@ -129,7 +198,7 @@ function list(){
  button.onclick=()=>{stop();current=i;choose(k,true);mark()}
  steps.append(button)
  })
- for(const el of [run,get('clear'),get('undo')])el.disabled=!route.length
+ for(const el of [run,get('clear'),get('undo'),get('save')])el.disabled=!route.length
  mark()
 }
 function mark(){
@@ -155,6 +224,7 @@ tempo.oninput=()=>get('speed').textContent=tempo.value
 get('undo').onclick=()=>{stop();route.pop();list();draw()}
 get('clear').onclick=()=>{stop();route.length=0;list();draw()}
 function add(x,y,k){
+ if(route.length>=maxSteps){notice.textContent='Limit reached. Save these 10,000 steps before starting another path.';return}
  stop();route.push({x,y,k});current=route.length-1
  choose(k,true);list()
 }
