@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tonnetz Explorer</title>
+<title>Tonnetz Paths</title>
 <style>
 :root{--background:#101a2b;--foreground:#edf5ff;--border:#7292aa;--viz-series-1:#ffce75;color-scheme:dark}
 body{font:16px/1.5 system-ui;background:var(--background);color:var(--foreground);max-width:790px;margin:5vh auto;padding:0 16px;text-align:center}
@@ -15,23 +15,44 @@ input{display:block;width:70%;margin:10px auto;accent-color:#5be5cb}
 [data-note]:hover circle,[data-note].lit circle{stroke:#5be5cb;stroke-width:4}
 svg{user-select:none}
 select{font:inherit;padding:9px;border-radius:10px;background:#182d43}
+body{margin:20px auto}
+button:disabled{opacity:.45;cursor:default}
+#steps{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-height:135px;overflow:auto;color:#bed1e1}
+#steps button{font-size:14px;padding:7px 12px;border-radius:9px}
+#steps button[aria-current=true],#run:not(:disabled){background:#5be5cb;color:#101a2b;border-color:#5be5cb}
+#steps small{margin-right:6px;opacity:.78}
+svg.drawing{touch-action:none;cursor:crosshair}
+.drawing [data-note]{pointer-events:none}
+.drawing [data-chord]{cursor:crosshair}
+.viz-controls{align-items:center;margin:10px 0}
+#tempo{width:120px;display:inline-block;vertical-align:middle}
+#loop{width:auto;display:inline-block;vertical-align:middle}
+section{border-block:1px solid #344963;padding:12px 0;margin-top:14px}
+#hint{min-height:24px;margin:8px auto}
 </style>
-<body><h1>Tonnetz Explorer</h1>
-<p>Tap a circle to hear a note or a triangle to hear a chord.</p>
+<body><h1>Tonnetz Paths</h1>
+<p id="hint"></p>
 <div id="tn12">
-<div class="viz-controls"><button class="btn">Flat map</button><button class="btn">Torus</button></div>
+<div class="viz-controls"><button class="btn">Flat map</button><button class="btn">Torus</button><button id="pen">Draw path</button></div>
 <svg width="100%" role="img" style="display:block"></svg>
 <label class="form-label" hidden>Rotation <output></output><input class="form-range" type="range" min="-180" max="180" value="0"></label>
 <div class="viz-controls"><button class="btn">C major</button><button class="btn">C minor</button><button class="btn">E minor</button><button class="btn">A minor</button></div>
 <div aria-live="polite" style="margin-top:10px"></div>
 </div>
 
-<div class="viz-controls"><select id="pick" aria-label="Choose a chord"></select><button id="play">▶ Play chord</button></div>
+<section>
+<div id="steps"></div>
+<div class="viz-controls">
+<button id="run">▶ Play path</button><label><input type="checkbox" id="loop"> Loop</label>
+<label><input type="range" id="tempo" min="40" max="180" value="80"> <span id="speed">80</span> BPM</label>
+<button id="undo">Undo</button><button id="clear">Clear</button>
+</div></section>
+<div class="viz-controls"><select id="pick" aria-label="Choose a chord"></select><button id="play">▶ Play chord</button><button id="append">+ Add to path</button></div>
 <label>Volume <input type="range" id="volume" value="45" min="0" max="100"></label>
-<p>Try C major and C minor. Listen for E dropping to E♭ while C and G stay in place.</p>
+<p>Each chord lasts one beat. Your path stays here until you close or reload this page.</p>
 <script>
 (()=>{
-const root=document.getElementById('tn12'),svg=root.querySelector('svg'),buttons=[...root.querySelectorAll('button')],slider=root.querySelector('input')
+const root=document.getElementById('tn12'),svg=root.querySelector('svg'),buttons=[...root.querySelectorAll('.btn')],slider=root.querySelector('input')
 const names='C D♭ D E♭ E F F♯ G A♭ A B♭ B'.split(' ')
 const triangles=[[[0,0],[0,1],[1,1]],[[0,0],[1,0],[1,1]],[[0,1],[1,1],[1,2]],[[-1,0],[0,0],[0,1]]]
 const note=(x,y)=>names[(3*x+4*y+120)%12]
@@ -75,7 +96,8 @@ function sound(pitches){
  }
  }catch(e){root.lastElementChild.textContent='Audio unavailable. Open this file in a modern browser.'}
 }
-function choose(k){
+function choose(k,automatic=false){
+ if(!automatic)stop()
  chord=triangles.findIndex(t=>id(t)===k)
  draw()
  const bass=(k>>1)>=8?(k>>1)-12:k>>1
@@ -84,6 +106,8 @@ function choose(k){
 pick.onchange=()=>choose(+pick.value)
 document.querySelector('#play').onclick=()=>choose(+pick.value)
 svg.onclick=e=>{
+ if(drawing)return
+ stop()
  const target=e.target.closest('[data-note],[data-chord]')
  if(!target)return
  if(target.hasAttribute('data-chord'))return choose(+target.dataset.chord)
@@ -93,7 +117,77 @@ svg.onclick=e=>{
  root.lastElementChild.textContent='Note · '+names[n]
  sound([n])
 }
+const get=id=>document.getElementById(id)
+const route=[],pen=get('pen'),steps=get('steps'),run=get('run'),tempo=get('tempo')
+let drawing=true,timer=null,current=-1,pointer=null,previous=null,prevCell=''
+function list(){
+ steps.replaceChildren()
+ if(!route.length)steps.textContent='Your chords will appear here.'
+ route.forEach(({k},i)=>{
+ const button=document.createElement('button')
+ button.innerHTML='<small>'+(i+1)+'</small>'+label(k)
+ button.onclick=()=>{stop();current=i;choose(k,true);mark()}
+ steps.append(button)
+ })
+ for(const el of [run,get('clear'),get('undo')])el.disabled=!route.length
+ mark()
+}
+function mark(){
+ Array.from(steps.children).forEach((b,i)=>b.setAttribute('aria-current',i===current))
+ const b=steps.children[current]
+ if(b)steps.scrollTop=b.offsetTop-steps.offsetTop
+}
+function stop(){
+ clearTimeout(timer)
+ if(timer!==null&&last)last.gain.setTargetAtTime(0,ctx.currentTime,.016)
+ timer=null;current=-1;run.textContent='▶ Play path';mark()
+}
+function beat(i){
+ if(i>=route.length){
+ if(!get('loop').checked)return stop()
+ i=0
+ }
+ current=i;choose(route[i].k,true);mark()
+ timer=setTimeout(()=>beat(i+1),60000/+tempo.value)
+}
+run.onclick=()=>{if(timer!==null)stop();else{run.textContent='■ Stop';beat(0)}}
+tempo.oninput=()=>get('speed').textContent=tempo.value
+get('undo').onclick=()=>{stop();route.pop();list();draw()}
+get('clear').onclick=()=>{stop();route.length=0;list();draw()}
+function add(x,y,k){
+ stop();route.push({x,y,k});current=route.length-1
+ choose(k,true);list()
+}
+get('append').onclick=()=>{
+ const k=+pick.value
+ const options=Array.from(svg.querySelectorAll('[data-cell]')).filter(el=>+el.dataset.chord===k)
+ const [x,y]=mode?triangles[chord][0]:options.map(el=>el.dataset.cell.split(',').map(Number)).sort(([a,b],[c,d])=>Math.hypot(a,b)-Math.hypot(c,d))[0]
+ add(x,y,k)
+}
+pen.onclick=()=>{drawing=!drawing;if(drawing)mode=0;draw()}
+function sample(x,y){
+ const el=document.elementFromPoint(x,y)?.closest('[data-cell]')
+ if(!el||!svg.contains(el)||el.dataset.cell===prevCell)return
+ prevCell=el.dataset.cell
+ add(...prevCell.split(',').map(Number))
+}
+svg.onpointerdown=e=>{
+ if(!drawing||pointer!==null||e.button!==0)return
+ pointer=e.pointerId;svg.setPointerCapture(pointer)
+ previous=[e.clientX,e.clientY];prevCell='';sample(...previous)
+}
+svg.onpointermove=e=>{
+ if(pointer!==e.pointerId)return
+ const [x,y]=previous,dx=e.clientX-x,dy=e.clientY-y,n=Math.ceil(Math.hypot(dx,dy)/9)
+ for(let i=1;i<=n;i++)sample(x+dx*i/n,y+dy*i/n)
+ previous=[e.clientX,e.clientY]
+}
+svg.onlostpointercapture=svg.onpointercancel=svg.onpointerup=e=>{if(e.pointerId===pointer)pointer=null}
+list()
 function draw(){
+ pen.setAttribute('aria-pressed',drawing)
+ svg.classList.toggle('drawing',drawing)
+ get('hint').textContent=drawing?'Drag across triangles or tap them one at a time. Turn off Draw path to play single notes.':'Tap a note or chord to hear it. Draw path opens the flat map.' 
 const w=root.clientWidth,h=mode?Math.min(372,w*.76):300,s=Math.min(78,(w-36)/5,74),r=Math.min(w*.35,168),a=Number(slider.value)*Math.PI/180
 svg.setAttribute('height',h)
 buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===mode||i===chord+2))
@@ -133,12 +227,17 @@ for(let x=mode?0:-9;x<(mode?4:10);x++)for(let y=mode?0:-9;y<(mode?3:10);y++)for(
  const [X,Y,Z]=point(x+(1+m)/3,y+(2-m)/3)
  if(!mode&&(X< -45||X>w+45||Y< -45||Y>h+45))continue
  const outline=path(t.flatMap((p,i)=>segment(p,t[(i+1)%3])))
- faces.push([Z+(on?1000:0),'<path data-chord="'+k+'" d="'+outline+'Z" stroke="'+(on?c:'none')+'" stroke-width="3" fill="'+c+'" fill-opacity="'+(on?.28:0)+'"><title>'+label(k)+'</title></path>'])
+ faces.push([Z+(on?1000:0),'<path data-cell="'+[x,y,k]+'" data-chord="'+k+'" d="'+outline+'Z" stroke="'+(on?c:'none')+'" stroke-width="3" fill="'+c+'" fill-opacity="'+(on?.28:0)+'"><title>'+label(k)+'</title></path>'])
 }
 const ordered=items=>items.sort((a,b)=>a[0]-b[0]).map(d=>d[1]).join('')
-svg.innerHTML=mesh+'<g fill="none" stroke="'+ink+'">'+edges+'</g>'+ordered(faces)+ordered(dots)
+let trail=''
+if(!mode&&route.length){
+ const coords=route.map(({x,y,k})=>point(x+(1+k%2)/3,y+(2-k%2)/3).slice(0,2))
+ trail='<g pointer-events="none" fill="#5be5cb" stroke="#101a2b" stroke-width="2"><polyline points="'+coords.join(' ')+'" fill="none" stroke="#5be5cb" stroke-width="3" stroke-linejoin="round"/>'+coords.map(([x,y],i)=>'<circle cx="'+x+'" cy="'+y+'" r="'+(i===current?9:5)+'"/>').join('')+'</g>'
 }
-buttons.forEach((b,i)=>b.onclick=()=>{if(i<2){mode=i;draw()}else choose(id(triangles[i-2]))})
+svg.innerHTML=mesh+'<g fill="none" stroke="'+ink+'">'+edges+'</g>'+ordered(faces)+trail+ordered(dots)
+}
+buttons.forEach((b,i)=>b.onclick=()=>{if(i<2){mode=i;if(mode)drawing=false;draw()}else choose(id(triangles[i-2]))})
 slider.oninput=draw
 draw()
 new ResizeObserver(draw).observe(root)
