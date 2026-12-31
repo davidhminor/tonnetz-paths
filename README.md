@@ -10,7 +10,11 @@ The complete instrument is in [index.html](index.html). No build, server, accoun
 3. Press **Play path**. Set the tempo in beats per minute and try **Loop**. One chord lasts one beat.
 4. Switch to **Torus** for playback. Return to the flat map with **Draw path**. Turn drawing off to hear individual notes.
 
-**Reloading clears the path.** Write down the chord names and tempo before closing. Git preserves the instrument's source, not a session's notes.
+## Save and reopen a composition
+
+Give the path a title and select **Save file**. Keep the downloaded `.tonnetz.json` file. On any device with this version of the instrument, choose **Open file**, select the saved file and press **Play path**. Cancel the replacement prompt if you want to save the current path first.
+
+Saving is manual. Reloading clears the current session. Each file stores up to 10,000 steps with their exact grid positions, title, tempo and loop setting. Volume stays local. The app reads files on your device and never uploads them. Files contain editable chord data, not audio recordings.
 
 ## How it works
 
